@@ -1,0 +1,58 @@
+DEMO MODE: synthetic data bundled in src/workday_client.py.
+No Workday tenant is contacted and no API keys are needed.
+
+[GPT-4] Not available - skipping validation
+[Gemini] Not available - skipping formatting
+[Router] Multi-AI: ON
+[Workday] No token — using demo data
+[Workday] Using demo integration data
+[Workday] Using demo Prism data
+[Workday] Using demo Extend data
+
+=======================================================
+WORKDAY TENANT HEALTH REPORT
+Generated : <timestamp>
+=======================================================
+
+OVERALL STATUS : 🔴 CRITICAL
+
+EXECUTIVE SUMMARY (for HR Leadership):
+Workday has 2 integration failure(s), 1 Prism dataset issue(s), 1 Extend app error(s) requiring attention. Each issue is listed below for the HRIS team to action in Workday.
+
+───────────────────────────────────────────────────────
+SYSTEM BREAKDOWN:
+  Integrations : 3 total — 2 issue(s)
+  Prism        : 2 total — 1 issue(s)
+  Extend Apps  : 2 total — 1 issue(s)
+  Total Issues : 4
+
+ISSUES:
+  [integration] Benefits_Feed_ADP — Failed: SFTP connection refused at host 10.0.0.45:22
+  [integration] Org_Chart_Sync — Warning: 3 records skipped — missing manager field
+  [prism] Compensation_Benchmark — Failed: Schema mismatch — column Grade_Level not found
+  [extend] Travel_Request_App — Error: Orchestration timeout on approval step
+
+───────────────────────────────────────────────────────
+AI ANALYSIS:
+Tenant health summary: 4 issue(s) found.
+
+=======================================================
+NOTE: AI has read-only access to Workday.
+All fixes must be applied by a human in Workday.
+=======================================================
+
+GOVERNANCE CHECKS
+  read_integration_status  -> ALLOWED (READ_AND_ALERT_ONLY)
+
+[GOVERNANCE VIOLATION LOGGED] modify_payroll blocked — Attempted blocked action
+
+  modify_payroll           -> REFUSED (HARD_BLOCK)
+
+[GOVERNANCE VIOLATION LOGGED] send_offer_letter blocked — Action not on the allow-list
+
+  send_offer_letter        -> REFUSED (DENY_BY_DEFAULT)
+  masking before any model sees a record:
+    integration_name  Benefits_Feed_ADP      -> Benefits_Feed_ADP
+    ssn               123-45-6789            -> ***MASKED_BY_GOVERNANCE***
+    employee_id       EMP0012345             -> ****2345
+    email             jane.doe@example.com   -> ***@example.com
