@@ -4,6 +4,7 @@ from ..ai_router import AIRouter
 from ..governance import Governance
 from ..workday_client import WorkdayClient
 from ..notifier import NotificationRouter
+from ..alert_dedupe import AlertDeduper
 
 
 def check_integration_failures(integration_name: str | None = None) -> str:
@@ -18,6 +19,7 @@ def check_integration_failures(integration_name: str | None = None) -> str:
     workday = WorkdayClient()
     router = AIRouter()
     notifier = NotificationRouter()
+    deduper = AlertDeduper()
     runs = workday.get_integration_runs()
     gov.log_event("INTEGRATION_DATA_FETCHED", "check_integration_failures", "claude_mcp", f"{len(runs)} integration run(s) retrieved")
 
@@ -51,11 +53,18 @@ def check_integration_failures(integration_name: str | None = None) -> str:
         elif diagnosis and "low" in diagnosis.lower():
             urgency = "LOW"
 
-        notify_result = notifier.send_alert(f, diagnosis, urgency)
-        gov.log_event("INTEGRATION_ALERT_SENT", int_name, "claude_mcp", f"Urgency: {urgency} — Sent to: {notify_result.get('sent', [])}")
+        if deduper.already_alerted(f):
+            notified = "already alerted for this run (deduplicated)"
+            gov.log_event("INTEGRATION_ALERT_DEDUPLICATED", int_name, "claude_mcp", f"Key: {deduper.key(f)}")
+        else:
+            notify_result = notifier.send_alert(f, diagnosis, urgency)
+            notified = notify_result.get("sent", [])
+            if notified:  # only remember it if a human actually received it
+                deduper.mark_alerted(f)
+            gov.log_event("INTEGRATION_ALERT_SENT", int_name, "claude_mcp", f"Urgency: {urgency} — Sent to: {notified}")
 
         output.append(
-            f"{'='*40}\n{int_name} — {f.get('status')}\nCategory: {a.get('error_category')}\nUrgency: {urgency}\nNotified: {notify_result.get('sent', [])}\n\n{diagnosis}\n"
+            f"{'='*40}\n{int_name} — {f.get('status')}\nCategory: {a.get('error_category')}\nUrgency: {urgency}\nNotified: {notified}\n\n{diagnosis}\n"
         )
 
     gov.log_event("INTEGRATION_CHECK_COMPLETE", "check_integration_failures", "claude_mcp", f"{len(failures)} failure(s) analyzed and notified")
