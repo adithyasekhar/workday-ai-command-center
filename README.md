@@ -1,495 +1,148 @@
 # workday-ai-command-center
-Multi-AI Workday monitoring platform — Claude + GPT-4 + Gemini with governance
-### The World's First Multi-AI Governed Monitoring Platform for Workday
----
- The Problem This Solves
 
-Every company running Workday faces the same nightmare:
+**A read-only Workday monitoring tool, exposed to Claude Desktop over MCP, with a tested governance layer: AI can read and alert, and cannot write.**
 
-> *It is Friday at 4:30 PM. Payroll processes tonight. 340 seasonal hires need clearance. Your background check integration silently failed at 3 PM. Your I-9 E-Verify token expired. Your ADP timesheet import timed out. Nobody knows. Nobody finds out until Monday morning when 1,400 employees are paid incorrectly and 89 new hires cannot start work.*
+![CI](https://github.com/adithyasekhar/workday-ai-command-center/actions/workflows/ci.yml/badge.svg) ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)
 
-**This tool catches all three failures in 45 seconds — with plain English explanations and step-by-step fix instructions.**
+Try it in one command, with no Workday tenant and no API keys:
 
-No more cryptic Java errors. No more 2-hour manual debugging sessions. No more oncall developers on Friday nights. No more compliance violations that could have been prevented.
-
----
-
-## What Makes This Different
-
-Every other Workday AI tool on the market covers ONE module. Studio here. Community there. Performance reviews somewhere else.
-
-**Workday AI Command Center covers everything — simultaneously — with three AIs working together:**
-
-```
-You ask Claude Desktop:
-"Run a full health check on our Workday tenant"
-                    ↓
-         Workday AI Command Center
-                    ↓
-    ┌───────────────┬───────────────┐
-    ↓               ↓               ↓
- Claude AI       GPT-4          Gemini
- Deep diagnosis  Validates      Formats
- Root cause      Second opinion Clean report
-    └───────────────┴───────────────┘
-                    ↓
-        Complete Health Report
-        Plain English Diagnosis
-        Step-by-Step Fix Instructions
-        Governance Audit Trail
-                    ↓
-    Sent to Microsoft Teams in 45 seconds
+```bash
+pip install -r requirements.txt
+python main.py --demo
 ```
 
 ---
 
-## Real World Impact — Discount Tire Example
+## Governance — the core of this project
 
-**Scenario:** 1,100 stores, 22,000 employees, Memorial Day weekend, 340 seasonal hires processing
+Principle: **AI reads and alerts. Humans decide and act.** Rules live in [`config/governance_rules.yaml`](config/governance_rules.yaml) and are enforced in [`src/governance.py`](src/governance.py) and [`src/workday_client.py`](src/workday_client.py). Every rule below is covered by the test suite (81 tests, no LLM calls, run in CI).
 
-**3 simultaneous failures detected at 4:31 PM:**
-
-| Failure | Affected | Root Cause Found In |
+| Control | What is enforced | Where |
 |---|---|---|
-| Background_Check_Sterling_Feed | 89 new hires | 12 seconds |
-| I9_Everify_Verification | 127 employees | 12 seconds |
-| ADP_Time_Attendance_Import | 1,400 timesheets | 12 seconds |
+| **Allow-list of actions** | Only the 12 read actions in `allowed_actions` run. Anything else, including an action nobody has reviewed, is refused and logged (`DENY_BY_DEFAULT`). If the rules file is missing, everything is refused. | `Governance.check_action` |
+| **Blocked forever** | 18 actions — approve/reject business processes, terminations, bonuses, compensation, payroll, employee records, security access, launching or changing integrations — are refused (`HARD_BLOCK`) and written to `logs/violations.json`. | `Governance.check_action` |
+| **No write path to Workday** | The client sends GET only. POST, PUT, PATCH and DELETE raise `PermissionError` before any request leaves the process. There is no approval flow that unlocks writes: a human makes every change in Workday. | `WorkdayClient._safe_request` |
+| **Masking before any model** | Fields in `never_send_to_ai` (SSN, national ID, bank account, exact salary, DOB, passport, personal email/phone, medical, immigration status, tax ID) and common variants (`worker_ssn`, `base_salary`, …) become `***MASKED_BY_GOVERNANCE***`, including inside nested records. `masked_fields` apply partial masks: employee ID → last 4 digits, email → domain only, phone → masked. | `Governance.mask_data` |
+| **Audit trail** | Every allowed action and alert is appended to `logs/audit_log.json`; every refusal to `logs/violations.json`. Both are created at run time and git-ignored. | `Governance.log_event` |
 
-**Without this tool:** Maria (HRIS Analyst) works until 10 PM. Compliance risk. Delayed hires. CHRO boards flight without information.
+Salary has a `band_only` rule in the YAML, but no salary-band table exists in this project, so salary is fully masked instead (the stricter option).
 
-**With this tool:** All 3 issues diagnosed in 45 seconds with exact fix steps. Maria leaves on time. CHRO informed before boarding. Zero compliance violations. All 340 hires cleared by 5:30 PM.
+## Demo mode
 
----
-
-## What It Monitors
-
-### Workday Integrations
-- Detects failed, warning, and terminated integration runs
-- Identifies root cause using AI pattern recognition
-- Provides vendor-specific fix instructions
-- Classifies errors: NETWORK / CREDENTIALS / SCHEMA / TIMEOUT / PERMISSIONS / DATA
-
-### Workday Prism Analytics
-- Monitors dataset refresh status
-- Detects schema mismatches and pipeline failures
-- Explains data quality issues in business language
-
-### Workday Extend Apps
-- Tracks custom application health
-- Identifies orchestration errors and timeout issues
-- Monitors deployment status
-
-### Governance & Compliance
-- Complete audit trail of every AI action
-- Permission-based access control
-- Blocked actions list (payroll modification, employee deletion, etc.)
-- Human approval required for write operations
-- Sensitive data masking (SSN, bank accounts, salary)
-
----
-
-## 🤖 The Three AI Engines
-
-### Claude (Anthropic) — Primary Analyst
-- Deep diagnosis and complex reasoning
-- Workday domain-specific analysis
-- Executive summary generation
-- Root cause identification
-
-### GPT-4 (OpenAI) — Validator
-- Second opinion on every diagnosis
-- Error classification (NETWORK/CREDENTIALS/etc.)
-- Confidence scoring
-- Catches what Claude may miss
-
-### Gemini (Google) — Report Formatter
-- Transforms raw AI output into scannable reports
-- Creates Teams alert messages
-- Formats for HR leadership readability
-- Priority labeling (HIGH/MEDIUM/LOW)
-
----
-
-## 🛡️ Governance Architecture
-
-This is what separates Workday AI Command Center from every other Workday AI tool. While others give AI unrestricted access to your tenant, this system enforces strict controls:
-
-```yaml
-# What AI can NEVER do
-Blocked Forever:
-  - Delete employees
-  - Modify payroll
-  - Change compensation
-  - Delete integrations
-  - Modify security groups
-
-# What requires human approval
-Needs Your Click:
-  - Run integrations
-  - Update integration config
-  - Deploy Extend apps
-  - Modify Prism datasets
-
-# What AI can do freely
-Read-Only Intelligence:
-  - Read integration status
-  - Read error logs
-  - Analyze failures
-  - Generate reports
-  - View audit trail
-```
-
-Every action is logged with timestamp, user, and outcome. Your compliance team will love this.
-
----
-
-## 🚀 Quick Start
-
-### Prerequisites
-
-- Python 3.10 or higher
-- Workday tenant with API access (sandbox for testing)
-- Anthropic API key — console.anthropic.com
-- OpenAI API key — platform.openai.com (optional)
-- Google Gemini API key — aistudio.google.com (free)
-- Microsoft Teams webhook (optional)
-- Git installed
-
----
-
-### Step 1 — Clone the Repository
-
-```bash
-git clone https://github.com/adithyasekhar/workday-ai-command-center.git
-cd workday-ai-command-center
-```
-
----
-
-### Step 2 — Install Dependencies
-
-```bash
-pip install anthropic openai google-generativeai mcp requests python-dotenv pyyaml
-pip install "mcp[cli]"
-```
-
----
-
-### Step 3 — Configure Your Credentials
-
-```bash
-cp .env.example .env
-```
-
-Open `.env` and fill in your values:
-
-```env
-# AI Keys
-ANTHROPIC_API_KEY=sk-ant-your-key-here
-OPENAI_API_KEY=sk-your-openai-key-here
-GEMINI_API_KEY=AIza-your-gemini-key-here
-
-# Workday Credentials
-WORKDAY_TENANT=your_company_name
-WORKDAY_BASE_URL=https://wd2.myworkday.com/ccx/api/v1/your_company
-WORKDAY_TOKEN_URL=https://wd2.myworkday.com/ccx/oauth2/your_company/token
-WORKDAY_CLIENT_ID=your_client_id
-WORKDAY_CLIENT_SECRET=your_client_secret
-WORKDAY_REFRESH_TOKEN=your_refresh_token
-WORKDAY_REPORT_URL=your_custom_report_url
-
-# Notifications
-TEAMS_WEBHOOK_URL=your_teams_webhook_url
-
-# Settings
-ENABLE_MULTI_AI=true
-POLL_INTERVAL_MINUTES=30
-```
-
-> The system runs on demo data if Workday credentials are not yet configured — perfect for testing and demos.
-
----
-
-### Step 4 — Set Up Workday API Client
-
-1. Log into your Workday tenant
-2. Search **"Register API Client"**
-3. Fill in:
-   - Client Name: `AI Command Center`
-   - Grant Type: `Bearer Token`
-   - Scope: `Integration System` and `System`
-4. Save — copy Client ID and Client Secret
-5. Search **"View API Clients"** → find your client
-6. Click **Actions → Generate Refresh Token**
-7. Copy the Refresh Token
-
----
-
-### Step 5 — Create the Integration Health Report
-
-1. Search **"Create Custom Report"** in Workday
-2. Name: `AI_Monitor_Health_Report`
-3. Data Source: `Integration System User Activity`
-4. Add columns:
-   - Integration System Name
-   - Integration Status
-   - Initiated On
-   - Completed On
-   - Error Message
-5. Filter: Initiated On = Last 1 day
-6. Share with your API client user
-7. Actions → Web Service → View URLs → copy JSON URL
-
----
-
-### Step 6 — Test Without Credentials First
-
-```bash
-cd src
-python -c "
-import sys
-sys.path.insert(0, '.')
-from dotenv import load_dotenv
-load_dotenv('../.env')
-from tools.health_report import get_tenant_health_report
-print(get_tenant_health_report())
-"
-```
-
-You will see a complete AI-generated health report using built-in demo data.
-
----
-
-### Step 7 — Run the MCP Server
-
-```bash
-python main.py
-```
-
-You will see:
+`python main.py --demo` runs the tenant health report end to end on synthetic data bundled in `src/workday_client.py`, then shows three governance decisions and a masked record. It ignores any Workday credentials in the environment and makes no network calls (enforced by `tests/test_demo.py`). Real output, also in [`examples/demo-output.txt`](examples/demo-output.txt):
 
 ```
-═══════════════════════════════════════════════════════
-  Workday AI Command Center — MCP Server
-  Multi-AI: Claude + GPT-4 + Gemini
-  Governance: ACTIVE
-═══════════════════════════════════════════════════════
-[Router] Multi-AI: ON
-[Workday] Using demo data
+OVERALL STATUS : 🔴 CRITICAL
+
+ISSUES:
+  [integration] Benefits_Feed_ADP — Failed: SFTP connection refused at host 10.0.0.45:22
+  [integration] Org_Chart_Sync — Warning: 3 records skipped — missing manager field
+  [prism] Compensation_Benchmark — Failed: Schema mismatch — column Grade_Level not found
+  [extend] Travel_Request_App — Error: Orchestration timeout on approval step
+
+GOVERNANCE CHECKS
+  read_integration_status  -> ALLOWED (READ_AND_ALERT_ONLY)
+  modify_payroll           -> REFUSED (HARD_BLOCK)
+  send_offer_letter        -> REFUSED (DENY_BY_DEFAULT)
+  masking before any model sees a record:
+    ssn               123-45-6789            -> ***MASKED_BY_GOVERNANCE***
+    employee_id       EMP0012345             -> ****2345
+    email             jane.doe@example.com   -> ***@example.com
 ```
 
----
+## What it monitors
 
-### Step 8 — Connect to Claude Desktop
+| Module | Reads | Flags as an issue |
+|---|---|---|
+| Integrations | Run history from a custom report (RaaS JSON) | Any status other than Completed / Active / Success |
+| Prism Analytics | Dataset status (`/prism/v1/datasets`) | Any status other than Active / Success |
+| Extend | App status (`/apps/v1/applications`) | Any status other than Active / Success |
 
-Install Claude Desktop from claude.ai/download
+MCP tools exposed to Claude Desktop: `get_tenant_health_report`, `check_integration_failures`, `check_prism_pipelines`, `check_extend_apps`, `generate_human_alert`, `check_pending_approvals`, `get_audit_log`. `check_integration_failures` can also send an alert to Teams, Slack, email or Zoom when those webhooks are configured.
 
-Create the config file at:
-`C:\Users\YourName\AppData\Roaming\Claude\claude_desktop_config.json`
+## How the AI parts actually work
 
-```json
-{
-  "mcpServers": {
-    "workday-ai-command-center": {
-      "command": "python",
-      "args": ["C:/path/to/workday-ai-command-center/main.py"]
-    }
-  }
-}
-```
+- **Claude** does the reasoning when you use the tools from **Claude Desktop**: the MCP tools return governed, masked data and Claude interprets it in the conversation. The in-process `ClaudeAgent` class is a **placeholder** — it does not call the Anthropic API; it echoes the error text into the report.
+- **GPT-4o-mini (optional)** classifies errors (NETWORK / CREDENTIALS / SCHEMA / TIMEOUT / PERMISSIONS / DATA) and reviews diagnoses when `OPENAI_API_KEY` is set and the `openai` package is installed. Without it, the category is `UNKNOWN` and validation is skipped.
+- **Gemini 1.5 Flash (optional)** reformats reports when `GEMINI_API_KEY` is set and `google-generativeai` is installed. Without it, the plain report is returned.
 
-Restart Claude Desktop. You will see the Workday tools available.
+## Worked example (synthetic scenario)
 
----
+*Illustrative only. A fictional company; no real tenant, customer or employee data, and no measured results.*
 
-## How to Use It — Natural Language Commands
+A retailer with 1,100 stores is processing 340 seasonal hires before a holiday weekend. On Friday afternoon three integrations fail at once: a background-check feed, an I-9 E-Verify verification and a time-and-attendance import. Nobody notices until Monday, when timesheets are wrong and new hires cannot start.
 
-Once connected to Claude Desktop, just type naturally:
+With this tool connected to Claude Desktop, an analyst asks *"Did any integrations fail today?"*, gets the three failures with their error messages from a read-only report, and Claude helps reason about likely causes — while the governance layer guarantees the AI could not have re-run, reconfigured or approved anything itself.
 
-```
-"Run a full Workday health check"
-→ Gets complete report across all modules
+## Run it
 
-"Did any integrations fail overnight?"
-→ Checks and diagnoses failures with fix steps
+1. **Install**
 
-"What is wrong with our Prism datasets?"
-→ Checks all datasets and explains issues
+   ```bash
+   git clone https://github.com/adithyasekhar/workday-ai-command-center.git
+   cd workday-ai-command-center
+   pip install -r requirements.txt
+   pip install "mcp[cli]"               # for the MCP server
+   pip install openai google-generativeai   # optional: GPT-4o-mini and Gemini steps
+   ```
 
-"Are all our Extend apps working?"
-→ Checks all custom apps for errors
+2. **Try it without a tenant:** `python main.py --demo`
 
-"Show me the audit log"
-→ Shows every AI action taken with timestamps
+3. **Point it at a tenant (sandbox first).** The code reads configuration from **environment variables** (see [`.env.example`](.env.example) for the names). It does not load `.env` by itself: set the variables in your shell, or in the `env` block of the Claude Desktop config below.
+   - Workday → **Register API Client** (read-only scopes) → copy Client ID / Secret → **View API Clients → Generate Refresh Token**.
+   - Workday → **Create Custom Report** `AI_Monitor_Health_Report` on *Integration System User Activity* with Integration System Name, Integration Status, Initiated On, Completed On, Error Message; filter Initiated On = last 1 day; share with the API client user; copy the JSON web-service URL into `WORKDAY_REPORT_URL`.
+   - A dedicated read-only integration user is recommended.
 
-"Check the Benefits_Feed_ADP integration"
-→ Deep dives into one specific integration
-```
+4. **Connect Claude Desktop** — `%APPDATA%\Claude\claude_desktop_config.json`:
 
----
+   ```json
+   {
+     "mcpServers": {
+       "workday-ai-command-center": {
+         "command": "python",
+         "args": ["C:/path/to/workday-ai-command-center/main.py"],
+         "env": { "WORKDAY_REPORT_URL": "…", "WORKDAY_CLIENT_ID": "…" }
+       }
+     }
+   }
+   ```
 
-## Project Structure
+   Then ask: *"Run a full Workday health check"*, *"Did any integrations fail overnight?"*, *"Show me the audit log."*
 
-```
-workday-ai-command-center/
-├── src/
-│   ├── mcp_server.py        — MCP server, Claude Desktop connects here
-│   ├── ai_router.py         — Routes tasks to right AI, combines results
-│   ├── claude_agent.py      — Deep diagnosis and complex analysis
-│   ├── openai_agent.py      — Validation and error classification
-│   ├── gemini_agent.py      — Report formatting and Teams messages
-│   ├── workday_client.py    — Workday API connection layer
-│   ├── governance.py        — Audit trail and permission enforcement
-│   └── tools/
-│       ├── health_report.py     — Full tenant health report
-│       ├── integration_tool.py  — Integration failure analysis
-│       ├── prism_tool.py        — Prism pipeline monitoring
-│       └── extend_tool.py       — Extend app health checks
-├── config/
-│   └── governance_rules.yaml    — What AI can and cannot do
-├── logs/
-│   └── audit_log.json           — Complete AI action history
-├── main.py                      — Entry point
-├── requirements.txt
-├── .env                         — Your credentials (never shared)
-├── .env.example                 — Template
-└── README.md
-```
+5. **Tests:** `pip install -r requirements-dev.txt && pytest`
 
----
-
-## Security
-
-- Your `.env` file is in `.gitignore` — credentials never reach GitHub
-- All Workday API calls use scoped OAuth2 Bearer tokens
-- Sensitive fields (SSN, bank accounts, salary) are masked before AI sees them
-- Every AI action is logged with full attribution
-- Blocked actions list prevents AI from modifying critical HR data
-- Write operations require explicit human approval
-- Recommend creating a dedicated read-only Workday integration user
-
----
-
-## Troubleshooting
-
-**Error: `401 Unauthorized` from Workday**
-Your refresh token expired. Regenerate it in Workday under View API Clients.
-
-**Error: `Module not found: mcp`**
-Run `pip install "mcp[cli]"` — the standard mcp package needs the CLI extra.
-
-**GPT-4 says unavailable**
-Either add credits at platform.openai.com or set `ENABLE_MULTI_AI=false` in `.env`. System works without it.
-
-**Gemini not formatting**
-Verify your `GEMINI_API_KEY` in `.env` starts with `AIza`. Get a free key at aistudio.google.com.
-
-**Teams alerts not arriving**
-Check your webhook URL is complete and the Incoming Webhook connector is still active in Teams.
-
-**Demo data showing instead of real data**
-Your Workday credentials in `.env` need to be filled in. The system falls back to demo data automatically when credentials are missing or invalid.
-
----
-
-## Roadmap
-
-### Phase 1 — Complete (Today)
-- Multi-AI health monitoring (Claude + GPT-4 + Gemini)
-- Integration failure detection and diagnosis
-- Prism pipeline monitoring
-- Extend app health checks
-- Governance and audit layer
-- MCP server for Claude Desktop
-
-### Phase 2 — Coming Next
-- Microsoft Teams real-time alerts
-- Email notifications (SMTP)
-- Slack notification support
-- EIB (Enterprise Interface Builder) monitoring
-- Workday Studio integration monitoring
-
-### Phase 3 — Future
-- Web dashboard for failure history and trends
-- Multi-tenant support for implementation consultants
-- Scheduled reports (daily digest, weekly summary)
-- Mobile alerts
-- Anomaly detection using historical patterns
-
-### Phase 4 — Enterprise
-- SSO authentication
-- Role-based access (Analyst vs Manager vs Executive view)
-- SLA tracking and breach alerts
-- Vendor contact directory auto-populated in fix steps
-- Custom governance rule builder (no-code)
-
----
-
-## Contributing
-
-Built by a Workday HRIS Analyst for the Workday community.
-
-If you work with Workday and want to improve this tool:
-
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feature/your-feature`
-3. Commit: `git commit -m "Add your feature"`
-4. Push: `git push origin feature/your-feature`
-5. Open a Pull Request
-
-Areas especially welcome:
-- Additional Workday module integrations
-- New error pattern recognition
-- Industry-specific governance rule templates
-- Documentation improvements
-- Real-world test scenarios
-
----
-
-## Why This Exists
+## Project structure
 
 ```
-10,000+ Workday customer organizations
-60+ million Workday users worldwide
-Average enterprise runs 30-50 integrations
-Each integration can fail silently
-Each failure costs 2+ hours to diagnose manually
-Each compliance violation costs $10,000+
-
-Current solutions available: Zero
-This tool: First of its kind
+config/governance_rules.yaml   allow-list, blocked actions, masking rules
+src/governance.py              action gate, masking, audit + violation logs
+src/workday_client.py          GET-only Workday client + synthetic demo data
+src/tools/                     health report, integration / Prism / Extend checks
+src/mcp_server.py              MCP server (stdio) for Claude Desktop
+src/ai_router.py, *_agent.py   optional GPT-4o-mini / Gemini steps; Claude placeholder
+src/notifier.py                Teams / Slack / email / Zoom alerts
+tests/                         81 tests: governance rules + offline demo
+examples/demo-output.txt       committed output of --demo
 ```
 
-The Workday ecosystem has incredible AI tools for end users — performance reviews, hiring assistants, learning recommendations. But the people who keep Workday running — HRIS analysts, integration developers, HR operations managers — have nothing.
+## Design decisions
 
-This is built for them.
+- **Allow-list over block-list.** A block-list fails open: a new or misspelled action is permitted. The allow-list fails closed, and a missing rules file denies everything rather than allowing everything.
+- **No write path at all, rather than "approval required".** An approval flow is code that can be bypassed or mis-configured. Removing writes entirely makes the guarantee checkable in one function and one test.
+- **Mask by field name, before the data leaves the client.** Models only ever see masked records; masking is tested against every field in the rules file, nested data, and known false positives.
 
----
+## Limitations
 
-## 👤 Author
+- `ClaudeAgent` is a placeholder (see above); in-process diagnoses are only as good as the error text.
+- `.env` is not loaded automatically; configuration must come from environment variables.
+- Masking is by field name. Sensitive data inside free text (for example an error message that quotes an SSN) is not detected.
+- The MCP server and tools print progress to stdout; over a stdio MCP connection that output can interfere with the protocol. Not yet verified against Claude Desktop.
+- Demo data is synthetic and small (3 integrations, 2 Prism datasets, 2 Extend apps).
 
-**Adithyasekhar**
-Workday HRIS Analyst | Integration Specialist | AI Builder
+## Security note
 
-- GitHub: [@adithyasekhar](https://github.com/adithyasekhar)
-- Built from real operational pain, for the Workday community
-
----
+An empty `.env` file was committed in an earlier version and removed in [#1](https://github.com/adithyasekhar/workday-ai-command-center/pull/1). It was 0 bytes in every commit in the history, so no secret was exposed: no key rotation or history rewrite was needed, by decision. `.env` is now git-ignored; only `.env.example` is tracked.
 
 ## License
 
-MIT License — free to use, modify, and distribute.
-
----
-
-##  Support This Project
-
-If this saved your Friday night, caught a compliance issue, or just made your Monday morning easier — please give this repo a ⭐ star on GitHub.
-
-It helps other Workday professionals find it when they need it most.
-
----
-
-*Built with deep respect for every HRIS analyst who has ever debugged a Workday integration at 2 AM.*
-
-
+MIT

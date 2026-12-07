@@ -4,8 +4,30 @@
 import yaml
 import json
 import os
+import re
 from datetime import datetime
 from typing import Any
+
+# Resolved from this file, not the working directory, so the rules load no
+# matter where the process is started from.
+RULES_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                          "config", "governance_rules.yaml")
+
+MASK = "***MASKED_BY_GOVERNANCE***"
+
+# Key words that mark a field as sensitive. Matched against the words of a key
+# ("bank_account_number" -> bank, account, number), not substrings, so that
+# "business_process" or "missing_manager" are not masked because they contain
+# "sin".
+SENSITIVE_WORDS = {
+    "ssn", "sin", "nino", "bank", "account", "passport", "dob", "birth",
+    "medical", "health", "salary", "wage", "compensation",
+}
+SENSITIVE_PHRASES = {"tax_id", "national_id"}
+
+
+def _key_words(key: str) -> list[str]:
+    return [w for w in re.split(r"[^a-z0-9]+", key.lower()) if w]
 
 
 class Governance:
@@ -26,7 +48,7 @@ class Governance:
 
     def _load_rules(self) -> dict[str, Any]:
         try:
-            with open("config/governance_rules.yaml", "r") as f:
+            with open(RULES_PATH, "r", encoding="utf-8") as f:
                 return yaml.safe_load(f) or {}
         except FileNotFoundError:
             print("[Governance] Rules file not found — using strict defaults")
@@ -62,6 +84,21 @@ class Governance:
                 "action": "HARD_BLOCK",
             }
 
+        # ─── Deny anything not explicitly allowed ────────
+        # Allow-list, not block-list: an action nobody has reviewed (or a
+        # missing rules file, which leaves the list empty) is refused.
+        if action_name not in allowed:
+            self._log_violation(action_name, triggered_by, "Action not on the allow-list")
+            return {
+                "allowed": False,
+                "reason": (
+                    f"'{action_name}' is not an allowed read-only action. "
+                    f"Add it to allowed_actions in config/governance_rules.yaml "
+                    f"only if it is read-only."
+                ),
+                "action": "DENY_BY_DEFAULT",
+            }
+
         # ─── Log and allow read actions ──────────────────
         self.log_event("ACTION_ALLOWED", action_name, triggered_by, "Read-only action permitted")
         return {
@@ -87,37 +124,43 @@ class Governance:
         is passed to Claude, GPT-4, or Gemini.
         Protects employee privacy at all times.
         """
-        never_send = self.rules.get("never_send_to_ai", []) or []
-        masked = data.copy()
+        never_send = set(self.rules.get("never_send_to_ai", []) or [])
+        partial = self.rules.get("masked_fields", {}) or {}
+        return self._mask_value(data, never_send, partial)
 
-        for field in never_send:
-            if field in masked:
-                masked[field] = "***MASKED_BY_GOVERNANCE***"
+    def _mask_value(self, value: Any, never_send: set, partial: dict) -> Any:
+        # Nested records (lists of dicts, dicts inside dicts) are masked too.
+        if isinstance(value, list):
+            return [self._mask_value(v, never_send, partial) for v in value]
+        if not isinstance(value, dict):
+            return value
 
-        # Also check for common variations
-        sensitive_patterns = [
-            "ssn",
-            "sin",
-            "nino",
-            "tax_id",
-            "bank",
-            "account",
-            "passport",
-            "dob",
-            "birth",
-            "medical",
-            "health",
-            "salary",
-            "wage",
-            "compensation",
-        ]
-        for key in list(masked.keys()):
-            for pattern in sensitive_patterns:
-                if pattern in key.lower():
-                    if masked[key] != "***MASKED_BY_GOVERNANCE***":
-                        masked[key] = "***MASKED_BY_GOVERNANCE***"
-
+        masked = {}
+        for key, val in value.items():
+            k = str(key).lower()
+            words = _key_words(k)
+            if (k in never_send
+                    or any(w in SENSITIVE_WORDS for w in words)
+                    or any(p in k for p in SENSITIVE_PHRASES)):
+                masked[key] = MASK
+                continue
+            rule = next((r for f, r in partial.items() if k == f or k.endswith("_" + f)), None)
+            if rule is not None and val not in (None, ""):
+                masked[key] = self._partial_mask(str(val), rule)
+                continue
+            masked[key] = self._mask_value(val, never_send, partial)
         return masked
+
+    @staticmethod
+    def _partial_mask(val: str, rule: str) -> str:
+        """Apply a masked_fields rule from governance_rules.yaml."""
+        if rule == "last_4_digits_only":
+            return "****" + val[-4:]
+        if rule == "domain_only" and "@" in val:
+            return "***@" + val.split("@", 1)[1]
+        # "masked", and "band_only" (no salary-band table exists here, so the
+        # stricter full mask is applied), and any rule we don't recognise.
+        return MASK
 
     def build_alert(self, alert_type: str, details: dict) -> dict:
         """
@@ -172,7 +215,7 @@ class Governance:
         """
         try:
             try:
-                with open(self.audit_path, "r") as f:
+                with open(self.audit_path, "r", encoding="utf-8") as f:
                     logs = json.load(f)
             except (FileNotFoundError, json.JSONDecodeError):
                 logs = []
@@ -186,7 +229,7 @@ class Governance:
                 "ai_principle": "READ_ONLY_ALERT_ONLY",
             })
 
-            with open(self.audit_path, "w") as f:
+            with open(self.audit_path, "w", encoding="utf-8") as f:
                 json.dump(logs, f, indent=2)
 
         except Exception as e:
@@ -204,7 +247,7 @@ class Governance:
 
             # Load existing violations or start fresh
             try:
-                with open(self.violation_path, "r") as f:
+                with open(self.violation_path, "r", encoding="utf-8") as f:
                     violations = json.load(f)
             except (FileNotFoundError, json.JSONDecodeError):
                 violations = []
@@ -221,7 +264,7 @@ class Governance:
             })
 
             # Write back — creates file if not exists
-            with open(self.violation_path, "w") as f:
+            with open(self.violation_path, "w", encoding="utf-8") as f:
                 json.dump(violations, f, indent=2)
 
             print(f"\n[GOVERNANCE VIOLATION LOGGED] "
@@ -233,7 +276,7 @@ class Governance:
     def get_audit_summary(self, last_n: int = 20) -> list:
         """Get last N audit log entries."""
         try:
-            with open(self.audit_path, "r") as f:
+            with open(self.audit_path, "r", encoding="utf-8") as f:
                 logs = json.load(f)
             return logs[-last_n:]
         except (FileNotFoundError, json.JSONDecodeError):
@@ -242,7 +285,7 @@ class Governance:
     def get_violations(self) -> list:
         """Get all governance violations."""
         try:
-            with open(self.violation_path, "r") as f:
+            with open(self.violation_path, "r", encoding="utf-8") as f:
                 return json.load(f)
         except (FileNotFoundError, json.JSONDecodeError):
             return []

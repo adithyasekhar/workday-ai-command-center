@@ -7,10 +7,11 @@ from ..governance import Governance
 from ..workday_client import WorkdayClient
 
 
-def get_tenant_health_report() -> str:
+def get_tenant_health_report(demo: bool = False) -> str:
     """
     MCP Tool: Complete health report across all Workday modules.
     Includes overall status, executive summary, and issue details.
+    demo=True reads the bundled synthetic data instead of a tenant.
     """
     gov = Governance()
     check = gov.check_action("read_integration_status", "claude_mcp")
@@ -20,7 +21,7 @@ def get_tenant_health_report() -> str:
 
     gov.log_event("HEALTH_CHECK_STARTED", "get_tenant_health_report", "claude_mcp", "Generating tenant health report")
 
-    workday = WorkdayClient()
+    workday = WorkdayClient(demo=demo)
     router = AIRouter()
 
     gov.log_event("HEALTH_FETCHING_INTEGRATIONS", "get_tenant_health_report", "claude_mcp", "Fetching integration data")
@@ -74,9 +75,8 @@ def get_tenant_health_report() -> str:
             parts.append(f"{len(ext_issues)} Extend app error(s)")
         exec_summary = (
             f"Workday has {', '.join(parts)} requiring "
-            f"immediate attention. Your HRIS team has been "
-            f"alerted and fix steps are included below. "
-            f"No action is needed from you until notified."
+            f"attention. Each issue is listed below for the "
+            f"HRIS team to action in Workday."
         )
 
     if total > 0:
@@ -85,6 +85,13 @@ def get_tenant_health_report() -> str:
         ai_report = "No issues to analyze."
 
     gov.log_event("HEALTH_CHECK_COMPLETE", "get_tenant_health_report", "claude_mcp", f"Status:{status_color} Issues:{total}")
+
+    issue_lines = []
+    for item in int_issues + prism_issues + ext_issues:
+        name = item.get("integration_name") or item.get("name") or item.get("app_name") or "Unknown"
+        error = item.get("error_message") or item.get("error") or "no error message"
+        issue_lines.append(f"  [{item.get('module', '?')}] {name} — {item.get('status')}: {error}")
+    issues_text = "\n".join(issue_lines) if issue_lines else "  None."
 
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     report = f"""
@@ -104,6 +111,9 @@ SYSTEM BREAKDOWN:
   Prism        : {len(prism)} total — {len(prism_issues)} issue(s)
   Extend Apps  : {len(extend)} total — {len(ext_issues)} issue(s)
   Total Issues : {total}
+
+ISSUES:
+{issues_text}
 
 {'─'*55}
 AI ANALYSIS:
