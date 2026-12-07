@@ -151,34 +151,65 @@ class NotificationRouter:
             return False
 
     # Teams
+    # Adaptive Cards in the envelope Teams Workflows (Power Automate) webhooks
+    # expect. The legacy Office 365 connector MessageCard format is retired.
+    # Ported from Workday-Monitor (src/teams_notifier.py).
+    @staticmethod
+    def _adaptive_card(body_blocks: list) -> dict:
+        return {
+            "type": "message",
+            "attachments": [{
+                "contentType": "application/vnd.microsoft.card.adaptive",
+                "content": {
+                    "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                    "type": "AdaptiveCard",
+                    "version": "1.4",
+                    "body": body_blocks,
+                },
+            }],
+        }
+
+    def _post_teams(self, payload: dict) -> bool:
+        r = requests.post(self.channels["teams"]["webhook"], json=payload,
+                          headers={"Content-Type": "application/json"}, timeout=10)
+        # Workflows webhooks answer 202 Accepted; legacy webhooks answered 200.
+        success = r.status_code in (200, 202)
+        print(f"[Teams] {'Sent' if success else 'Failed'}: {r.status_code}")
+        return success
+
     def _send_teams(self, name, module, error, diagnosis, urgency, timestamp) -> bool:
         try:
-            color = {"HIGH": "FF0000", "MEDIUM": "FFA500", "LOW": "00CC00"}.get(urgency, "FF0000")
+            color = {"HIGH": "Attention", "MEDIUM": "Warning", "LOW": "Good"}.get(urgency, "Attention")
             emoji = {"HIGH": "🔴", "MEDIUM": "🟡", "LOW": "🟢"}.get(urgency, "🔴")
-            card = {
-                "@type": "MessageCard",
-                "@context": "http://schema.org/extensions",
-                "themeColor": color,
-                "summary": f"Workday {module} Failure: {name}",
-                "sections": [
-                    {"activityTitle": f"{emoji} Workday {module} Failure", "activitySubtitle": f"Detected at {timestamp}", "facts": [{"name": "System", "value": f"{module} — {name}"}, {"name": "Urgency", "value": urgency}, {"name": "Error", "value": error[:300]}], "markdown": True},
-                    {"activityTitle": "🤖 AI Diagnosis", "text": diagnosis[:600], "markdown": True},
-                    {"activityTitle": "⚠️ Action Required", "text": ("AI is read-only. Please log into Workday and take action."), "markdown": True}
-                ]
-            }
-            r = requests.post(self.channels["teams"]["webhook"], json=card, headers={"Content-Type": "application/json"}, timeout=10)
-            success = r.status_code == 200
-            print(f"[Teams] {'Sent' if success else 'Failed'}: {r.status_code}")
-            return success
+            body = [
+                {"type": "TextBlock", "text": f"{emoji} Workday {module} Failure",
+                 "weight": "Bolder", "size": "Large", "color": color},
+                {"type": "TextBlock", "text": f"Detected at {timestamp}", "isSubtle": True},
+                {"type": "FactSet", "facts": [
+                    {"title": "System", "value": f"{module} — {name}"},
+                    {"title": "Urgency", "value": urgency},
+                    {"title": "Error", "value": (error or "No details")[:300]},
+                ]},
+                {"type": "TextBlock", "text": "🤖 AI Diagnosis", "weight": "Bolder", "separator": True},
+                {"type": "TextBlock", "text": (diagnosis or "")[:600], "wrap": True},
+                {"type": "TextBlock", "text": "⚠️ Action Required", "weight": "Bolder", "separator": True},
+                {"type": "TextBlock", "text": "AI is read-only. Please log into Workday and take action.",
+                 "wrap": True},
+            ]
+            return self._post_teams(self._adaptive_card(body))
         except Exception as e:
             print(f"[Teams] Error: {e}")
             return False
 
     def _send_teams_clear(self, timestamp) -> bool:
         try:
-            card = {"@type": "MessageCard", "@context": "http://schema.org/extensions", "themeColor": "00CC00", "summary": "Workday — All Systems Healthy", "sections": [{"activityTitle": "✅ All Workday Systems Healthy", "activitySubtitle": f"Last checked: {timestamp}", "text": "No failures detected. No action required.", "markdown": True}]}
-            r = requests.post(self.channels["teams"]["webhook"], json=card, headers={"Content-Type": "application/json"}, timeout=10)
-            return r.status_code == 200
+            body = [
+                {"type": "TextBlock", "text": "✅ All Workday Systems Healthy",
+                 "weight": "Bolder", "size": "Large", "color": "Good"},
+                {"type": "TextBlock", "text": f"Last checked: {timestamp}", "isSubtle": True},
+                {"type": "TextBlock", "text": "No failures detected. No action required.", "wrap": True},
+            ]
+            return self._post_teams(self._adaptive_card(body))
         except Exception as e:
             print(f"[Teams] Clear error: {e}")
             return False

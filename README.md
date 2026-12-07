@@ -58,7 +58,7 @@ GOVERNANCE CHECKS
 | Prism Analytics | Dataset status (`/prism/v1/datasets`) | Any status other than Active / Success |
 | Extend | App status (`/apps/v1/applications`) | Any status other than Active / Success |
 
-MCP tools exposed to Claude Desktop: `get_tenant_health_report`, `check_integration_failures`, `check_prism_pipelines`, `check_extend_apps`, `generate_human_alert`, `check_pending_approvals`, `get_audit_log`. `check_integration_failures` can also send an alert to Teams, Slack, email or Zoom when those webhooks are configured.
+MCP tools exposed to Claude Desktop: `get_tenant_health_report`, `check_integration_failures`, `check_prism_pipelines`, `check_extend_apps`, `generate_human_alert`, `check_pending_approvals`, `get_audit_log`. `check_integration_failures` can also send an alert to Teams, Slack, email or Zoom when those webhooks are configured. Each failed run is alerted once: repeat checks still list it but do not re-send (the alerted runs are kept in `logs/alerted_failures.json`, so a restart does not re-alert). Teams alerts are Adaptive Cards for a Power Automate Workflows webhook.
 
 ## How the AI parts actually work
 
