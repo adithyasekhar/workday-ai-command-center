@@ -6,6 +6,8 @@ import requests
 import os
 from typing import Any
 
+from src.governance import Governance
+
 # ─── Read Only Enforcement ────────────────────────────────
 ALLOWED_HTTP_METHODS = ["GET"]
 
@@ -18,7 +20,11 @@ class WorkdayClient:
     Cannot initiate any business process.
     """
 
-    def __init__(self):
+    def __init__(self, demo: bool = False):
+        # demo=True never contacts a tenant: every read returns the bundled
+        # synthetic data below, even if credentials are set in the environment.
+        self.demo = demo
+        self._governance = Governance()
         self.token_url = os.getenv("WORKDAY_TOKEN_URL")
         self.client_id = os.getenv("WORKDAY_CLIENT_ID")
         self.client_secret = os.getenv("WORKDAY_CLIENT_SECRET")
@@ -91,6 +97,8 @@ class WorkdayClient:
             return None
 
     def _get_headers(self):
+        if self.demo:
+            return None  # every read method falls back to demo data
         token = self.get_access_token()
         if not token:
             return None
@@ -100,29 +108,11 @@ class WorkdayClient:
         """
         Remove or mask sensitive fields before
         passing any data to AI models.
+        Uses the one masking implementation in governance.py, driven by
+        config/governance_rules.yaml, so the rules and the tests cover the
+        data that actually reaches a model.
         """
-        sensitive = [
-            "social_security_number",
-            "ssn",
-            "national_id_number",
-            "national_id",
-            "bank_account_number",
-            "bank_account",
-            "date_of_birth",
-            "dob",
-            "personal_email",
-            "personal_phone",
-            "medical_information",
-            "immigration_status",
-            "tax_identification_number",
-            "passport_number",
-            "salary",
-        ]
-        masked = record.copy()
-        for field in sensitive:
-            if field in masked:
-                masked[field] = "***MASKED_BY_GOVERNANCE***"
-        return masked
+        return self._governance.mask_data(record)
 
     # ─── Read Operations ─────────────────────────────────
 
